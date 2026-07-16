@@ -1,0 +1,15 @@
+# ignore all the files in the build directory
+build/
+
+# ignore .txt files
+*.txt
+
+# ignore all the build files
+*.lst
+*.nro
+*.elf
+*.nacp
+
+# ignore open files
+*.swp
+
