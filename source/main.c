@@ -31,6 +31,7 @@
 
 #define BUFFER_SIZE 123136 // 60 resultados, 2048 bytes por resultado, 256 bytes adicionales para status, error code, etc. 60 * 2048 + 256 = 123136 bytes
 
+const char *STATUS_OK = "OK";
 const char BASE_URL[] = "https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=%s&radius=%s&type=%s&key=%s";
 const char LOCATION[] = "37.87119630107923,-122.25545582141635";
 const char RADIUS[] = "2000";
@@ -100,12 +101,18 @@ Result readAPIKey(char key[KEY_LEN+1]) {
 	return 0;
 }
 
-size_t getUrlLen() {
+Result getUrlLen(size_t *size) {
+	Result rc;
 	char key[KEY_LEN+1];
-
-	readAPIKey(key);
 	
-	return (size_t)snprintf(NULL, 0, BASE_URL, LOCATION, RADIUS, TYPE, key);
+	rc = readAPIKey(key);
+
+	if (R_FAILED(rc))
+		return MAKERESULT(300,3);
+	
+	*size = (size_t)snprintf(NULL, 0, BASE_URL, LOCATION, RADIUS, TYPE, key);
+
+	return 0;
 }
 
 /**
@@ -169,7 +176,7 @@ Result sendRequest(CURL *curl){
 	CURLcode result;
 
 	result = curl_easy_perform(curl);
-
+	
 	if (result != CURLE_OK)
 		return MAKERESULT(300, 3);
 
@@ -183,6 +190,61 @@ Result allocateMemory(char **bufferPtr){
 		return MAKERESULT(300, 3);
 
 	return 0;
+}
+
+Result fetchUrl(char *url, struct write_result *write_result){
+	Result rc = 0;
+	CURL *curl = NULL;
+	
+	if (R_SUCCEEDED(rc)) rc = initCurl(&curl);
+		
+	if (R_SUCCEEDED(rc)) rc = setupRequest(curl, url, write_result);	
+	
+	if (R_SUCCEEDED(rc)) rc = sendRequest(curl);
+	
+	deInitCurl(&curl);
+
+	// en la última posición a la actualmente con datos pongo un fin de cadena de texto
+	return rc;
+}
+
+Result parseJSON(char *jsonPtr){
+	Result rc = 0;
+	const char *statusCode;
+	json_t *root = NULL, *status = NULL;
+	json_error_t error;
+
+	root = json_loads(jsonPtr, 0, &error);
+	
+	free(jsonPtr);
+	
+	status = json_object_get(root, "status");
+	statusCode = json_string_value(status);
+	printf("Status code %s\n", statusCode);
+	if (strcmp(statusCode, STATUS_OK) != 0) {
+		rc = MAKERESULT(300,3);
+	}
+	printf("Status: %u\n", rc);
+
+	if (R_SUCCEEDED(rc)) {
+		json_t *results = NULL, *data = NULL, *name = NULL;
+		
+		results = json_object_get(root, "results");
+		size_t arraySize = json_array_size(results);
+		
+		for (size_t i = 0; i < arraySize; ++i) {
+			data = json_array_get(results, i);
+			name = json_object_get(data, "name");
+			printf("Name: %s\n", json_string_value(name));
+		}
+	}
+	printf("Status: %u\n", rc);
+
+	consoleUpdate(NULL);
+	
+	json_decref(root);
+
+	return rc;
 }
 
 int main(int argc, char* argv[]){
@@ -209,67 +271,46 @@ int main(int argc, char* argv[]){
 	consoleUpdate(NULL);
 	//=======================
 	//=======================
-	Result rc;
+	Result rc = 0;
 	
 	// Le digo al compilador que voy a guardar un puntero y ese puntero apuntará a un char o secuencia de char.
 	// Le asigno NULL para forzar que limpie esa memoria RAM y que no contenga basura (wild pointer), apuntando a nada (0, ningún sitio válido, pero seguro)
 	// Me guardará la dirección de memoria de la secuencia de char del json recibido.
+	// bufferPtr contiene el puntero en el que está el buffer que se acaba de generar.
 	char *bufferPtr = NULL;
+	size_t urlSize = 0;
+	struct write_result write_result;
 	
-	// bufferPrt contiene el puntero en el que está el buffer que se acaba de generar.
-	rc = allocateMemory(&bufferPtr);
-	if (R_FAILED(rc))
-		return rc;
+	printf("Status: %u\n", rc);
+	if (R_SUCCEEDED(rc)) rc = allocateMemory(&bufferPtr);
 
-	size_t size = getUrlLen();
-	char url[size+1];
-	buildUrl(url, size+1);
-	printf("%s\n", url);
-	
-	struct write_result write_result = {.data = bufferPtr, .pos = 0};
-
-	CURL *curl = NULL;
-
-	rc = initCurl(&curl);
-	if (R_FAILED(rc))
-		return rc;
-		
-	setupRequest(curl, url, &write_result);	
-	
-	rc = sendRequest(curl);
-	if (R_FAILED(rc))
-		return rc;
-	
-	deInitCurl(&curl);
-	
-	// en la última posición a la actualmente con datos pongo un fin de cadena de texto
-	bufferPtr[write_result.pos] = '\0';
-	
-	printf("NEARBY SEARCH END\n");
-	
-	size_t i;
-	json_t *root, *results;
-	json_error_t error;
-	
-	root = json_loads(bufferPtr, 0, &error);
-	free(bufferPtr);
-	results = json_object_get(root, "results");
-	printf("FOR BEGIN\n");
-	for (i = 0; i < json_array_size(results); i++) {
-		json_t *data1, *name;
-
-		data1 = json_array_get(results, i);
-
-		name = json_object_get(data1, "name");
-
-		printf("Name: %s\n", json_string_value(name));
+	printf("Status: %u\n", rc);
+	if (R_SUCCEEDED(rc)) {
+		write_result.data = bufferPtr;
+		write_result.pos = 0;
+		rc = getUrlLen(&urlSize);
 	}
-	consoleUpdate(NULL);
-	printf("FOR END\n");
 
-	json_decref(root);
+	printf("Status: %u\n", rc);
+	char url[urlSize];
+
+	printf("Status: %u\n", rc);
+	if (R_SUCCEEDED(rc)) {
+		urlSize += 1;
+		rc = buildUrl(url, urlSize);
+		printf("Request: %s\n", url);
+	}
 	
+	printf("Status: %u\n", rc);
+	if (R_SUCCEEDED(rc)) rc = fetchUrl(url, &write_result);
 
+	printf("Status: %u\n", rc);
+	bufferPtr[write_result.pos] = '\0';
+	printf("Status: %u\n", rc);
+	
+	if (R_SUCCEEDED(rc)) rc = parseJSON(bufferPtr);	
+	
+	printf("Status: %u\n", rc);
 	//===================
 	//===================
 	
@@ -314,6 +355,6 @@ int main(int argc, char* argv[]){
 	// https://switchbrew.github.io/libnx/console_8h.html#a19f5241173feabf57680aedb05bbfdbf
 	consoleExit(NULL);
 
-	// Devolvemos 0 porque ha salido bien.
-	return 0;
+	// Devolvemos rc para saber el resultado de salida.
+	return rc;
 }
