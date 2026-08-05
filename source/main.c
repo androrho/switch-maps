@@ -44,6 +44,103 @@ struct write_result {
 	int pos; // Cantidad de datos escrita real, es la posición de lo "lleno" que está el buffer que tenemos
 };
 
+Result allocateMemory(char **);
+Result getUrlLen(size_t *);
+Result readAPIKey(char[KEY_LEN+1]);
+Result buildUrl(char*, size_t);
+Result fetchUrl(char*, struct write_result *);
+static size_t write_response(void*, size_t, size_t, void*);
+Result initCurl(CURL**);
+Result setupRequest(CURL*, char*, struct write_result *);
+Result sendRequest(CURL*);
+Result deInitCurl(CURL**);
+Result parseJSON(char*);
+
+Result allocateMemory(char **bufferPtr){
+	*bufferPtr = malloc(BUFFER_SIZE);
+
+	if (!*bufferPtr)
+		return MAKERESULT(300, 3);
+
+	return 0;
+}
+
+Result getUrlLen(size_t *size) {
+	Result rc;
+	char key[KEY_LEN+1];
+	
+	rc = readAPIKey(key);
+
+	if (R_FAILED(rc))
+		return MAKERESULT(300,3);
+	
+	*size = (size_t)snprintf(NULL, 0, BASE_URL, LOCATION, RADIUS, TYPE, key);
+
+	return 0;
+}
+
+/**
+ * @brief Reads the API key from a file to the char array.
+ * @param key API key array.
+ */
+Result readAPIKey(char key[KEY_LEN+1]) {
+	FILE* API_key_file = fopen(API_KEY_FILE,"r");
+
+	if (API_key_file == NULL){
+		printf("Error");
+		return MAKERESULT(300, 1);
+	}
+	size_t readedBytes = fread(key, 1, KEY_LEN, API_key_file);
+	
+	fclose(API_key_file);
+
+	if (readedBytes != KEY_LEN)
+		return MAKERESULT(300, 2);
+	
+	key[KEY_LEN] = '\0';
+	
+	return 0;
+}
+
+/**
+ * @brief Builds the URL with all the params.
+ * @param url Char array to store the URL.
+ * @param maxSize Max size of the URL.
+ */
+Result buildUrl(char* url, size_t maxSize) {
+	char key[KEY_LEN+1];
+	Result rc = 0;
+	
+	rc = readAPIKey(key);
+
+	if (R_FAILED(rc))
+		return rc;
+
+	int written = snprintf(url, maxSize, BASE_URL, LOCATION, RADIUS, TYPE, key);
+	
+	// If something bigger or equals than maxSize were written, the \0 wouldn't have any space to fit in, so overflow.
+	if (written < 0 || (size_t)written >= maxSize)
+		return MAKERESULT(300, 3);
+
+	return 0;
+}
+
+Result fetchUrl(char *url, struct write_result *write_result){
+	Result rc = 0;
+	CURL *curl = NULL;
+	
+	if (R_SUCCEEDED(rc)) rc = initCurl(&curl);
+	
+	if (R_SUCCEEDED(rc)) rc = setupRequest(curl, url, write_result);	
+	
+	if (R_SUCCEEDED(rc)) rc = sendRequest(curl);
+	
+	deInitCurl(&curl);
+
+	// en la última posición a la actualmente con datos pongo un fin de cadena de texto
+	return rc;
+}
+
 /**
  * @brief Llamado por CURLOPT_WRITEFUNCTION, necesita una función con la siguiente estructura, que la usará para saber como guardar el stream de datos de la petición GET. El puntero de stream se pasa con CURLOPT_WRITEDATA.
  * 	  Esta función será ejecutada diversas veces por curl, ya que los bloques de información irán llegando poco a poco y se irá guardando poco a poco esa info.
@@ -74,71 +171,10 @@ static size_t write_response(void *ptr, size_t size, size_t nmemb, void *stream)
 	memcpy(result->data + result->pos, ptr, real_size); 
 	// Actualizo la cantidad de datos escrita para la próxima ejecución.
 	result->pos += real_size;
-	
+
 	// Devuelvo el puntero a la última parte de memoria que se ha usado.
 	return real_size;
 }
-
-/**
- * @brief Reads the API key from a file to the char array.
- * @param key API key array.
- */
-Result readAPIKey(char key[KEY_LEN+1]) {
-	FILE* API_key_file = fopen(API_KEY_FILE,"r");
-
-	if (API_key_file == NULL){
-		printf("Error");
-		return MAKERESULT(300, 1);
-	}
-	size_t readedBytes = fread(key, 1, KEY_LEN, API_key_file);
-	
-	fclose(API_key_file);
-
-	if (readedBytes != KEY_LEN)
-		return MAKERESULT(300, 2);
-	
-	key[KEY_LEN] = '\0';
-	
-	return 0;
-}
-
-Result getUrlLen(size_t *size) {
-	Result rc;
-	char key[KEY_LEN+1];
-	
-	rc = readAPIKey(key);
-
-	if (R_FAILED(rc))
-		return MAKERESULT(300,3);
-	
-	*size = (size_t)snprintf(NULL, 0, BASE_URL, LOCATION, RADIUS, TYPE, key);
-
-	return 0;
-}
-
-/**
- * @brief Builds the URL with all the params.
- * @param url Char array to store the URL.
- * @param maxSize Max size of the URL.
- */
-Result buildUrl(char* url, size_t maxSize) {
-	char key[KEY_LEN+1];
-	Result rc = 0;
-	
-	rc = readAPIKey(key);
-
-	if (R_FAILED(rc))
-		return rc;
-
-	int written = snprintf(url, maxSize, BASE_URL, LOCATION, RADIUS, TYPE, key);
-	
-	// If something bigger or equals than maxSize were written, the \0 wouldn't have any space to fit in, so overflow.
-	if (written < 0 || (size_t)written >= maxSize)
-		return MAKERESULT(300, 3);
-
-	return 0;
-}
-
 
 Result initCurl(CURL **curl){
 	CURLcode result;
@@ -152,14 +188,7 @@ Result initCurl(CURL **curl){
 	
 	if (!*curl)
 		return MAKERESULT(300, 3);
-	
-	return 0;
-}
 
-Result deInitCurl(CURL **curl){
-	curl_easy_cleanup(*curl);
-	curl_global_cleanup();
-	
 	return 0;
 }
 
@@ -192,29 +221,11 @@ Result sendRequest(CURL *curl){
 	return 0;
 }
 
-Result allocateMemory(char **bufferPtr){
-	*bufferPtr = malloc(BUFFER_SIZE);
-
-	if (!*bufferPtr)
-		return MAKERESULT(300, 3);
-
+Result deInitCurl(CURL **curl){
+	curl_easy_cleanup(*curl);
+	curl_global_cleanup();
+	
 	return 0;
-}
-
-Result fetchUrl(char *url, struct write_result *write_result){
-	Result rc = 0;
-	CURL *curl = NULL;
-	
-	if (R_SUCCEEDED(rc)) rc = initCurl(&curl);
-	
-	if (R_SUCCEEDED(rc)) rc = setupRequest(curl, url, write_result);	
-	
-	if (R_SUCCEEDED(rc)) rc = sendRequest(curl);
-	
-	deInitCurl(&curl);
-
-	// en la última posición a la actualmente con datos pongo un fin de cadena de texto
-	return rc;
 }
 
 Result parseJSON(char *jsonPtr){
