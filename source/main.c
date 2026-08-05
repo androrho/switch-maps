@@ -37,6 +37,7 @@ const char LOCATION[] = "37.87119630107923,-122.25545582141635";
 const char RADIUS[] = "2000";
 const char TYPE[] = "university";
 const char* API_KEY_FILE = "API.txt";
+const char* USERAGENT = "switch-maps/1.0.0";
 
 struct write_result {
 	char *data; // Puntero a donde están los datos exactamente
@@ -163,11 +164,18 @@ Result deInitCurl(CURL **curl){
 }
 
 Result setupRequest(CURL *curl, char *url, struct write_result *write_result){
+	printf("%s", url);
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 
 	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response);
 
 	curl_easy_setopt(curl, CURLOPT_WRITEDATA, write_result);
+
+	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        
+	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+
+	curl_easy_setopt(curl, CURLOPT_USERAGENT, USERAGENT);
 
 	return 0;
 }
@@ -177,8 +185,9 @@ Result sendRequest(CURL *curl){
 
 	result = curl_easy_perform(curl);
 	
-	if (result != CURLE_OK)
+	if (result != CURLE_OK){
 		return MAKERESULT(300, 3);
+	}
 
 	return 0;
 }
@@ -197,7 +206,7 @@ Result fetchUrl(char *url, struct write_result *write_result){
 	CURL *curl = NULL;
 	
 	if (R_SUCCEEDED(rc)) rc = initCurl(&curl);
-		
+	
 	if (R_SUCCEEDED(rc)) rc = setupRequest(curl, url, write_result);	
 	
 	if (R_SUCCEEDED(rc)) rc = sendRequest(curl);
@@ -220,11 +229,10 @@ Result parseJSON(char *jsonPtr){
 	
 	status = json_object_get(root, "status");
 	statusCode = json_string_value(status);
-	printf("Status code %s\n", statusCode);
+	
 	if (strcmp(statusCode, STATUS_OK) != 0) {
 		rc = MAKERESULT(300,3);
 	}
-	printf("Status: %u\n", rc);
 
 	if (R_SUCCEEDED(rc)) {
 		json_t *results = NULL, *data = NULL, *name = NULL;
@@ -238,7 +246,6 @@ Result parseJSON(char *jsonPtr){
 			printf("Name: %s\n", json_string_value(name));
 		}
 	}
-	printf("Status: %u\n", rc);
 
 	consoleUpdate(NULL);
 	
@@ -281,36 +288,29 @@ int main(int argc, char* argv[]){
 	size_t urlSize = 0;
 	struct write_result write_result;
 	
-	printf("Status: %u\n", rc);
 	if (R_SUCCEEDED(rc)) rc = allocateMemory(&bufferPtr);
 
-	printf("Status: %u\n", rc);
 	if (R_SUCCEEDED(rc)) {
 		write_result.data = bufferPtr;
 		write_result.pos = 0;
 		rc = getUrlLen(&urlSize);
 	}
 
-	printf("Status: %u\n", rc);
 	char url[urlSize];
 
-	printf("Status: %u\n", rc);
 	if (R_SUCCEEDED(rc)) {
 		urlSize += 1;
 		rc = buildUrl(url, urlSize);
 		printf("Request: %s\n", url);
 	}
 	
-	printf("Status: %u\n", rc);
 	if (R_SUCCEEDED(rc)) rc = fetchUrl(url, &write_result);
 
-	printf("Status: %u\n", rc);
+
 	bufferPtr[write_result.pos] = '\0';
-	printf("Status: %u\n", rc);
 	
 	if (R_SUCCEEDED(rc)) rc = parseJSON(bufferPtr);	
 	
-	printf("Status: %u\n", rc);
 	//===================
 	//===================
 	
